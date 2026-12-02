@@ -3,14 +3,17 @@ import contextvars
 import logging
 import logging.handlers
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import uvicorn
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from redmine_attachments import AttachmentStaging
-from redmine_mcp_server import IssueAttachment, RedmineClient, RedmineError
+import redmine_attachment_tools
+import redmine_project_tools
+import redmine_relation_tools
+from redmine_mcp_server import ClearableIssueField, IssueAttachment, IssueFields, IssueFilters, RedmineClient, RedmineError
 
 LOG_DIR = "/var/log/redmine-mcp-stateless"
 
@@ -103,6 +106,9 @@ mcp = FastMCP(
     ),
 )
 _attachment_staging = AttachmentStaging()
+redmine_attachment_tools.register(mcp, _client)
+redmine_project_tools.register(mcp, _client)
+redmine_relation_tools.register(mcp, _client)
 
 
 def _resolve_attachments(client: RedmineClient, attachments: Optional[List[IssueAttachment]]) -> List[IssueAttachment]:
@@ -174,18 +180,22 @@ def get_project(project_id: str) -> Dict[str, Any]:
 def list_issues(
     project_id: Optional[str] = None,
     status_id: Optional[str] = None,
-    assigned_to_id: Optional[int] = None,
+    assigned_to_id: int | Literal["me"] | None = None,
     limit: int = 25,
     offset: int = 0,
+    filters: IssueFilters | None = None,
 ) -> List[Dict[str, Any]]:
     """Returns a list of issues.
 
     Args:
         project_id: Project ID (all projects if omitted)
         status_id: Status ID or "open" / "closed" / "*"
-        assigned_to_id: Assignee ID
+        assigned_to_id: Assignee ID, or "me" for the current Redmine user
         limit: Number of results (max 100)
         offset: Starting offset
+        filters: IDs, tracker, parent, category, version, creation or update date ranges,
+            custom-field filters and sorting. Explicit issue IDs include closed issues
+            unless status_id is provided.
     """
     logger.info(
         f"tool=list_issues project_id={project_id} status_id={status_id} limit={limit}"
@@ -197,6 +207,7 @@ def list_issues(
             assigned_to_id=assigned_to_id,
             limit=limit,
             offset=offset,
+            filters=filters,
         )
     except RedmineError as e:
         logger.error(f"list_issues error: {e}")
@@ -205,7 +216,8 @@ def list_issues(
 
 @mcp.tool()
 def get_issue(issue_id: int) -> Dict[str, Any]:
-    """Returns details of the specified issue, including comments and attachments.
+    """Read an issue's native relations, child issues, comments, audit history,
+    attachments, and the watchers and workflow statuses visible to the caller.
 
     Args:
         issue_id: Issue number
@@ -228,6 +240,8 @@ def create_issue(
     priority_id: Optional[int] = None,
     assigned_to_id: Optional[int] = None,
     attachments: Optional[List[IssueAttachment]] = None,
+    fields: IssueFields | None = None,
+    watcher_user_ids: list[int] | None = None,
 ) -> Dict[str, Any]:
     """Creates a new issue.
 
@@ -240,6 +254,9 @@ def create_issue(
         priority_id: Priority ID
         assigned_to_id: Assignee ID
         attachments: Optional files from finish_attachment_upload, one token and filename per file.
+        fields: Optional category, target version, parent, dates, progress, estimated hours,
+            privacy and custom fields. Omitted values are left to Redmine defaults.
+        watcher_user_ids: IDs of users to add as watchers at creation.
 
     With attachments, inspect attachment_verification. If verified is false, the
     issue was saved but some attachment IDs could not be confirmed. Read the issue
@@ -257,6 +274,8 @@ def create_issue(
             priority_id=priority_id,
             assigned_to_id=assigned_to_id,
             attachments=_resolve_attachments(client, attachments),
+            fields=fields,
+            watcher_user_ids=watcher_user_ids,
         )
     except RedmineError as e:
         logger.error(f"create_issue error: {e}")
@@ -273,6 +292,11 @@ def update_issue(
     assigned_to_id: Optional[int] = None,
     notes: Optional[str] = None,
     attachments: Optional[List[IssueAttachment]] = None,
+    fields: IssueFields | None = None,
+    project_id: int | None = None,
+    tracker_id: int | None = None,
+    private_notes: bool | None = None,
+    clear_fields: list[ClearableIssueField] | None = None,
 ) -> Dict[str, Any]:
     """Updates an issue.
 
@@ -285,6 +309,12 @@ def update_issue(
         assigned_to_id: New assignee ID
         notes: Comment
         attachments: Optional new files from finish_attachment_upload, one token and filename per file.
+        fields: Optional category, target version, parent, dates, progress, estimated hours,
+            privacy and custom fields.
+        project_id: Numeric ID of the destination project.
+        tracker_id: New tracker ID.
+        private_notes: Whether the new comment is private.
+        clear_fields: Explicitly clear fields such as assigned_to_id or parent_issue_id.
 
     With attachments, inspect attachment_verification. If verified is false, the
     issue was saved but some attachment IDs could not be confirmed. Read the issue
@@ -302,6 +332,11 @@ def update_issue(
             assigned_to_id=assigned_to_id,
             notes=notes,
             attachments=_resolve_attachments(client, attachments),
+            fields=fields,
+            project_id=project_id,
+            tracker_id=tracker_id,
+            private_notes=private_notes,
+            clear_fields=clear_fields,
         )
     except RedmineError as e:
         logger.error(f"update_issue error: {e}")
@@ -309,16 +344,21 @@ def update_issue(
 
 
 @mcp.tool()
-def update_journal(journal_id: int, notes: str) -> Dict[str, Any]:
+def update_journal(
+    journal_id: int, notes: str | None = None, private_notes: bool | None = None, issue_id: int | None = None,
+) -> Dict[str, Any]:
     """Edits a journal (comment) on an issue. Requires Redmine 5.0+.
 
     Args:
         journal_id: Comment ID (journals[].id from get_issue response)
-        notes: New comment content
+        notes: New comment content. Redmine removes an empty comment when its
+            journal has no recorded field changes.
+        private_notes: Change comment visibility, subject to Redmine permissions.
+        issue_id: The parent issue ID, required when setting private_notes to true.
     """
     logger.info(f"tool=update_journal journal_id={journal_id}")
     try:
-        return _client().update_journal(journal_id=journal_id, notes=notes)
+        return _client().update_journal(journal_id, notes, private_notes, issue_id)
     except RedmineError as e:
         logger.error(f"update_journal error: {e}")
         raise

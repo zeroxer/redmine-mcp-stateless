@@ -63,7 +63,8 @@ Redmine
 **1. Transfer files to the server**
 ```bash
 ssh root@<server> "mkdir -p /tmp/redmine-mcp-stateless"
-scp redmine_mcp_interface.py redmine_mcp_server.py redmine_attachments.py requirements.txt \
+scp redmine_mcp_interface.py redmine_mcp_server.py redmine_attachments.py \
+    redmine_attachment_tools.py redmine_project_tools.py redmine_relation_tools.py requirements.txt \
     redmine-mcp-stateless.service install.sh uninstall.sh \
     root@<server>:/tmp/redmine-mcp-stateless/
 ```
@@ -182,6 +183,16 @@ This mode exists mainly for MCP registry inspection (e.g. Glama). Use SSE for sh
 | `list_issues_with_journals` | List issues with all comments — useful for per-assignee progress review |
 | `search_issues_full` | Full-text search across subject, description, and comments |
 
+`create_issue` and `update_issue` accept a `fields` object for category, target version, parent issue, start and due dates, percent done, estimated hours, issue privacy, and custom fields. Use `clear_fields` in an update to remove values such as the assignee or parent. Updates support moving the issue and changing its tracker. `list_issues` accepts a `filters` object for multiple issue IDs, tracker, category, version, parent, date ranges, custom-field values, and sorting. `get_issue` also returns allowed statuses, relations, children, watchers, and the visible issue history.
+
+| Tool | Description |
+|---|---|
+| `list_issue_relations`, `get_issue_relation` | Read native relationships and their stored direction |
+| `create_issue_relation`, `delete_issue_relation` | Ensure a relationship exists or remove it, with read-back verification |
+| `list_issue_watchers`, `add_issue_watcher`, `remove_issue_watcher` | Manage issue watchers |
+
+Use `private_notes` when adding or editing a private comment. Visibility and workflow changes are subject to the caller's Redmine permissions.
+
 ### Attachments
 
 | Tool | Description |
@@ -189,6 +200,8 @@ This mode exists mainly for MCP registry inspection (e.g. Glama). Use SSE for sh
 | `begin_attachment_upload` | Start a file upload with its basename and byte count |
 | `append_attachment_upload` | Send one base64 chunk at the raw byte offset returned by the previous call |
 | `finish_attachment_upload` | Upload the staged file to Redmine and return its attachment ID, filename, and scoped token |
+| `get_attachment`, `read_attachment_chunk` | Read metadata, download URL, or file contents |
+| `update_attachment`, `delete_attachment` | Change filename or description, or remove the attachment |
 
 To send local screenshots or video, run `redmine_attachment_cli.py` on the machine that has the files. Install `requirements.txt` locally first. Supply the same connection headers you normally use, either as a JSON object in `REDMINE_MCP_HEADERS` or by pointing `--mcp-config` at an existing MCP JSON config that contains the endpoint.
 
@@ -198,6 +211,8 @@ python redmine_attachment_cli.py --mcp-config ~/.config/mcp.json create \
   --fields-json '{"project_id":"1","subject":"UI verification"}' screenshot.png
 python redmine_attachment_cli.py --mcp-config ~/.config/mcp.json update \
   --fields-json '{"issue_id":42,"notes":"Recording attached"}' recording.mp4
+python redmine_attachment_cli.py --mcp-config ~/.config/mcp.json download \
+  --attachment-id 123 --output recording-download.mp4
 ```
 
 The `upload` command returns scoped `token` and `filename` pairs for use in the `attachments` argument of `create_issue` or `update_issue`. Keep the same Redmine connection for the entire operation. Uploads use 512 KiB chunks and expire after 30 minutes or when the worker restarts. For a deployment with multiple workers, route the entire upload and issue operation to the same worker. The MCP file limit defaults to 100 MiB and can be lowered with `REDMINE_MCP_MAX_ATTACHMENT_BYTES`. Redmine enforces its own file size and extension settings.
@@ -209,6 +224,11 @@ Issue calls with attachments read the issue back and report `attachment_verifica
 |---|---|
 | `list_projects` | List all projects |
 | `get_project` | Project details |
+| `list_project_memberships`, `get_membership`, `add_project_membership`, `update_membership`, `delete_membership` | Manage project members and roles |
+| `list_versions`, `get_version`, `create_version`, `update_version`, `delete_version` | Manage project versions |
+| `list_issue_categories`, `get_issue_category`, `create_issue_category`, `update_issue_category`, `delete_issue_category` | Manage issue categories |
+| `list_time_entries`, `get_time_entry`, `create_time_entry`, `update_time_entry`, `delete_time_entry` | Read and manage time entries |
+| `list_project_time_entry_activities`, `list_roles` | Find activity and role IDs |
 
 ### Master Data
 | Tool | Description |

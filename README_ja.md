@@ -63,7 +63,8 @@ Redmine
 **1. ファイルをサーバーに転送**
 ```bash
 ssh root@<サーバー> "mkdir -p /tmp/redmine-mcp-stateless"
-scp redmine_mcp_interface.py redmine_mcp_server.py redmine_attachments.py requirements.txt \
+scp redmine_mcp_interface.py redmine_mcp_server.py redmine_attachments.py \
+    redmine_attachment_tools.py redmine_project_tools.py redmine_relation_tools.py requirements.txt \
     redmine-mcp-stateless.service install.sh uninstall.sh \
     root@<サーバー>:/tmp/redmine-mcp-stateless/
 ```

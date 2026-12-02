@@ -119,13 +119,46 @@ async def upload_file(session, tools, path):
         return {"token": completed["token"], "filename": completed["filename"]}
 
 
+async def download_file(session, tools, attachment_id, output):
+    metadata = await call_tool(session, tools["get_attachment"], {"attachment_id": attachment_id})
+    size = metadata["filesize"]
+    offset = 0
+    try:
+        file = output.open("xb")
+    except FileExistsError:
+        raise CommandError("Output file already exists.") from None
+    try:
+        with file:
+            while offset < size:
+                chunk = await call_tool(session, tools["read_attachment_chunk"], {
+                    "attachment_id": attachment_id, "offset": offset,
+                })
+                data = base64.b64decode(chunk["data_base64"], validate=True)
+                next_offset = offset + len(data)
+                if (
+                    not data or next_offset > size or chunk.get("offset") != offset
+                    or chunk.get("next_offset") != next_offset or chunk.get("filesize") != size
+                    or chunk.get("eof") != (next_offset == size)
+                ):
+                    raise CommandError("Redmine returned an unexpected attachment chunk.")
+                file.write(data)
+                offset = next_offset
+    except BaseException:
+        output.unlink(missing_ok=True)
+        raise
+    return {"id": attachment_id, "filesize": offset, "output": str(output)}
+
+
 async def run(args):
-    fields = parse_object(args.fields_json, "--fields-json") if args.command != "upload" else {}
+    issue_write = args.command in ("create", "update")
+    fields = parse_object(args.fields_json, "--fields-json") if issue_write else {}
     if "attachments" in fields:
         raise CommandError("Pass local attachment filenames as positional arguments.")
     needed = ["begin_attachment_upload", "append_attachment_upload", "finish_attachment_upload"]
-    if args.command != "upload":
+    if issue_write:
         needed.append(args.command + "_issue")
+    elif args.command == "download":
+        needed = ["get_attachment", "read_attachment_chunk"]
     transport = args.transport or ("sse" if urlsplit(args.url).path.rstrip("/").endswith("/sse") else "http")
     async with connect(args.url, transport, connection_options(args)) as (read, write):
         async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=90)) as session:
@@ -136,6 +169,8 @@ async def run(args):
                 listed = await session.list_tools(cursor=listed.nextCursor)
                 names.update(tool.name for tool in listed.tools)
             tools = {name: tool_name(names, name) for name in needed}
+            if args.command == "download":
+                return await download_file(session, tools, args.attachment_id, args.output), 0
             attachments = [await upload_file(session, tools, path) for path in args.files]
             if args.command == "upload":
                 return attachments, 0
@@ -164,6 +199,9 @@ def main():
         if name != "upload":
             command.add_argument("--fields-json", required=True, help="JSON object of ordinary issue tool arguments")
         command.add_argument("files", type=Path, nargs="+")
+    download = commands.add_parser("download")
+    download.add_argument("--attachment-id", required=True, type=int)
+    download.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if not args.url:
         parser.error("--url or REDMINE_MCP_URL is required")
