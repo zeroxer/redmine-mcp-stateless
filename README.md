@@ -168,6 +168,12 @@ MCP_TRANSPORT=stdio REDMINE_URL=https://<your-redmine> REDMINE_API_KEY=<your-api
 
 This mode exists mainly for MCP registry inspection (e.g. Glama). Use SSE for shared team deployment.
 
+**Streamable HTTP transport**
+
+Run `python serve_streamable.py` from a checkout of this repository. Connect to `/mcp`
+using the same `X-Redmine-URL` and `X-Redmine-API-Key` headers as for SSE. Set
+`REDMINE_MCP_PORT` to override port 8000.
+
 ---
 
 ## Available Tools
@@ -258,6 +264,7 @@ Issue calls with attachments read the issue back and report `attachment_verifica
 | File | Description |
 |---|---|
 | `redmine_mcp_interface.py` | MCP server entry point |
+| `serve_streamable.py` | Streamable HTTP entry point |
 | `redmine_mcp_server.py` | Redmine REST API client |
 | `redmine_attachments.py` | Temporary upload staging |
 | `redmine_attachment_cli.py` | Local client for uploading files and attaching them to issues |
