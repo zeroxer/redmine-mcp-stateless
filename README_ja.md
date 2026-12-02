@@ -63,7 +63,8 @@ Redmine
 **1. ファイルをサーバーに転送**
 ```bash
 ssh root@<サーバー> "mkdir -p /tmp/redmine-mcp-stateless"
-scp redmine_mcp_interface.py redmine_mcp_server.py requirements.txt \
+scp redmine_mcp_interface.py redmine_mcp_server.py redmine_attachments.py \
+    redmine_attachment_tools.py redmine_project_tools.py redmine_relation_tools.py requirements.txt \
     redmine-mcp-stateless.service install.sh uninstall.sh \
     root@<サーバー>:/tmp/redmine-mcp-stateless/
 ```
@@ -176,11 +177,21 @@ MCP_TRANSPORT=stdio REDMINE_URL=https://<RedmineのURL> REDMINE_API_KEY=<APIキ�
 |---|---|
 | `list_issues` | チケット一覧（プロジェクト・ステータス・担当者でフィルタ可） |
 | `get_issue` | チケット詳細（コメント・添付ファイル含む） |
-| `create_issue` | チケット作成 |
-| `update_issue` | チケット更新またはコメント追加 |
+| `create_issue` | チケットの作成（添付ファイルを指定可能） |
+| `update_issue` | チケットの更新、コメントや添付ファイルの追加 |
 | `update_journal` | コメント編集（Redmine 5.0 以上が必要） |
 | `list_issues_with_journals` | チケット一覧＋全コメント（担当者別進捗確認に便利） |
 | `search_issues_full` | 件名・説明・コメントを横断した全文検索 |
+
+### 添付ファイル
+
+| ツール | 説明 |
+|---|---|
+| `begin_attachment_upload` | ファイル名とバイト数を指定してアップロードを開始 |
+| `append_attachment_upload` | バイトオフセットを指定し、base64 でエンコードしたチャンクを送信 |
+| `finish_attachment_upload` | Redmine にアップロードし、添付ファイルの ID、ファイル名、トークンを取得 |
+
+ローカルのファイルは、ファイルがある端末から `redmine_attachment_cli.py` で送信できます。接続設定とコマンド例は [英語版の添付ファイルの説明](README.md#attachments)を参照してください。添付ファイル付きのチケットを作成または更新すると、Redmine からチケットを再取得し、`attachment_verification` に添付ファイルの ID と確認結果を返します。
 
 ### プロジェクト
 | ツール | 説明 |
@@ -217,6 +228,8 @@ MCP_TRANSPORT=stdio REDMINE_URL=https://<RedmineのURL> REDMINE_API_KEY=<APIキ�
 |---|---|
 | `redmine_mcp_interface.py` | MCP サーバーエントリーポイント |
 | `redmine_mcp_server.py` | Redmine REST API クライアント |
+| `redmine_attachments.py` | アップロード中のファイルの一時保存 |
+| `redmine_attachment_cli.py` | ローカルファイルを送信する CLI |
 | `requirements.txt` | Python 依存パッケージ |
 | `Dockerfile` | コンテナーイメージ（python:3.12-slim） |
 | `compose.yml` | Docker Compose 設定 |
